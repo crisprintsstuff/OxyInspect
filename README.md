@@ -4,6 +4,12 @@ Check GLB, OBJ, and STL models and OxyPixel or OxyPack sprite sheets before hand
 
 ![OxyInspect showing an OxyPack atlas, selected frame and animation controls](docs/images/atlas-preview.png)
 
+## Install
+
+Choose a package from [GitHub Releases](https://github.com/crisprintsstuff/OxyInspect/releases). Windows has a setup executable and portable ZIP. macOS has a universal DMG. Linux x86-64 has a portable tarball and a Flatpak bundle. Each release includes SHA-256 checksums.
+
+In OxyStudio, the Tools tab supports managed installation from the Windows setup, macOS DMG, or Linux tarball. Install the Flatpak bundle directly with `flatpak install --user ./OxyInspect-0.0.1-linux-x86_64.flatpak`.
+
 ## Open an export
 
 - Drop one `.glb`, `.obj`, or `.stl` into the window or use **Open files**. Review the counts, dimensions, and findings. GLB also shows required extensions and offers **Rigged character** and **Garment** check presets.

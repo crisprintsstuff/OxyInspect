@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.0.1
+
+- Package OxyInspect for Windows, macOS, and Linux, including Flatpak.
+
 - Inspect OBJ and binary or ASCII STL exports in the model workflow.
 
 - Add local GLB export checks with General, Rigged character, and Garment presets.

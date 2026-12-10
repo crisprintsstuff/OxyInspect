@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OxyInspect
+Comment=Check exported models and sprite sheets
+Exec=oxyinspect %F
+Icon=io.github.crisprintsstuff.OxyInspect
+Terminal=false
+Categories=Graphics;
