@@ -8,16 +8,45 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui::{self, Align, Button, Color32, Layout, RichText, Ui};
 use oxyinspect::atlas::Atlas;
 use oxyinspect::glb::{Profile, Report};
-use oxyinspect::{Finding, Severity};
+use oxyinspect::{Finding, Severity, mesh};
 
 const DEMO_SHEET: &[u8] = include_bytes!("../../assets/hover-atlas.png");
 const DEMO_JSON: &[u8] = include_bytes!("../../assets/hover-atlas.json");
 const DEMO_GLB: &[u8] = include_bytes!("../../assets/triangle.glb");
 
+enum ModelReport {
+    Glb(Report),
+    Mesh(mesh::Report),
+}
+
+impl ModelReport {
+    fn open(path: &Path, extension: &str) -> Result<Self, String> {
+        match extension {
+            "obj" => Ok(Self::Mesh(mesh::Report::open(path, mesh::Format::Obj)?)),
+            "stl" => Ok(Self::Mesh(mesh::Report::open(path, mesh::Format::Stl)?)),
+            _ => Ok(Self::Glb(Report::open(path)?)),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Glb(_) => "GLB",
+            Self::Mesh(report) => report.format.label(),
+        }
+    }
+
+    fn findings(&self) -> (&[Finding], usize) {
+        match self {
+            Self::Glb(report) => (&report.findings, report.omitted_findings),
+            Self::Mesh(report) => (&report.findings, report.omitted_findings),
+        }
+    }
+}
+
 enum Loaded {
     Model {
         name: String,
-        report: Box<Report>,
+        report: Box<ModelReport>,
     },
     Sheet {
         name: String,
@@ -33,7 +62,7 @@ enum View {
     Empty,
     Model {
         name: String,
-        report: Box<Report>,
+        report: Box<ModelReport>,
         profile: Profile,
     },
     Sheet(Box<sheet::SheetView>),
@@ -119,13 +148,13 @@ impl Inspector {
         }
         self.message = None;
         match paths.as_slice() {
-            [path] if extension(path) == "glb" => {
+            [path] if matches!(extension(path).as_str(), "glb" | "obj" | "stl") => {
                 self.pending = None;
                 let path = path.clone();
                 self.start(ctx, move || {
                     Ok(Loaded::Model {
                         name: file_name(&path),
-                        report: Box::new(Report::open(&path)?),
+                        report: Box::new(ModelReport::open(&path, &extension(&path))?),
                     })
                 });
             }
@@ -157,8 +186,10 @@ impl Inspector {
                 }
             }
             _ => {
-                self.message =
-                    Some("Open one GLB or select one atlas PNG and one JSON file together.".into())
+                self.message = Some(
+                    "Open one GLB, OBJ, or STL, or select an atlas PNG and its JSON together."
+                        .into(),
+                )
             }
         }
     }
@@ -188,7 +219,7 @@ impl Inspector {
         self.start(ctx, || {
             Ok(Loaded::Model {
                 name: "triangle.glb".into(),
-                report: Box::new(Report::inspect(DEMO_GLB)?),
+                report: Box::new(ModelReport::Glb(Report::inspect(DEMO_GLB)?)),
             })
         });
     }
@@ -196,7 +227,10 @@ impl Inspector {
     fn choose_files(&mut self, ctx: &egui::Context) {
         if let Some(paths) = rfd::FileDialog::new()
             .set_title("Open asset")
-            .add_filter("GLB and sprite sheets", &["glb", "png", "json"])
+            .add_filter(
+                "Models and sprite sheets",
+                &["glb", "obj", "stl", "png", "json"],
+            )
             .pick_files()
         {
             self.open(ctx, paths);
@@ -212,13 +246,20 @@ impl Inspector {
                 report,
                 profile,
             } => {
-                let _ = writeln!(text, "{name} · GLB · {}", profile.label());
+                let _ = write!(text, "{name} · {}", report.label());
+                if matches!(report.as_ref(), ModelReport::Glb(_)) {
+                    let _ = write!(text, " · {}", profile.label());
+                }
+                text.push('\n');
                 for (label, value) in model_metrics(report) {
                     let _ = writeln!(text, "{label}: {value}");
                 }
                 let _ = writeln!(text, "\nFile checks");
-                write_findings(&mut text, &report.findings, report.omitted_findings);
-                if *profile != Profile::General {
+                let (items, omitted) = report.findings();
+                write_findings(&mut text, items, omitted);
+                if let ModelReport::Glb(report) = report.as_ref()
+                    && *profile != Profile::General
+                {
                     let _ = writeln!(text, "\nWorkflow checks");
                     write_findings(&mut text, &report.profile_findings(*profile), 0);
                 }
@@ -336,9 +377,11 @@ impl Inspector {
                 ui.label(RichText::new("Check an exported asset").size(32.0).strong());
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Drop a GLB model or an atlas PNG with its JSON metadata.")
-                        .size(16.0)
-                        .color(style::MUTED),
+                    RichText::new(
+                        "Drop a GLB, OBJ, or STL model, or an atlas PNG with its JSON metadata.",
+                    )
+                    .size(16.0)
+                    .color(style::MUTED),
                 );
                 ui.add_space(18.0);
                 if ui
@@ -355,7 +398,7 @@ impl Inspector {
             style::well().show(&mut columns[0], |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.heading("Model checks");
-                ui.label("Inspect the geometry, rig, materials and extensions in a GLB.");
+                ui.label("Inspect model geometry in GLB, OBJ, and STL exports.");
                 ui.add_space(10.0);
                 if ui
                     .add_enabled(self.job.is_none(), Button::new("Open sample GLB"))
@@ -470,25 +513,28 @@ fn prep_sheet(name: String, mut atlas: Atlas, limit: u32) -> Result<Loaded, Stri
     })
 }
 
-fn model_view(ui: &mut Ui, name: &str, report: &Report, profile: &mut Profile) {
+fn model_view(ui: &mut Ui, name: &str, report: &ModelReport, profile: &mut Profile) {
     ui.label(RichText::new(name).size(25.0).strong());
-    ui.label(RichText::new("GLB model").color(style::MUTED));
+    ui.label(RichText::new(format!("{} model", report.label())).color(style::MUTED));
     ui.add_space(14.0);
     style::well().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.heading("Export summary");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("profile")
-                    .selected_text(profile.label())
-                    .show_ui(ui, |ui| {
-                        for value in [Profile::General, Profile::RiggedCharacter, Profile::Garment]
-                        {
-                            ui.selectable_value(profile, value, value.label());
-                        }
-                    });
-                ui.label("Check preset");
-            });
+            if matches!(report, ModelReport::Glb(_)) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    egui::ComboBox::from_id_salt("profile")
+                        .selected_text(profile.label())
+                        .show_ui(ui, |ui| {
+                            for value in
+                                [Profile::General, Profile::RiggedCharacter, Profile::Garment]
+                            {
+                                ui.selectable_value(profile, value, value.label());
+                            }
+                        });
+                    ui.label("Check preset");
+                });
+            }
         });
         ui.add_space(6.0);
         let metrics = model_metrics(report);
@@ -506,7 +552,9 @@ fn model_view(ui: &mut Ui, name: &str, report: &Report, profile: &mut Profile) {
                     });
             }
         });
-        if !report.summary.required_extensions.is_empty() {
+        if let ModelReport::Glb(report) = report
+            && !report.summary.required_extensions.is_empty()
+        {
             ui.add_space(8.0);
             ui.label(format!(
                 "Required extensions: {}",
@@ -515,16 +563,37 @@ fn model_view(ui: &mut Ui, name: &str, report: &Report, profile: &mut Profile) {
         }
     });
     ui.add_space(12.0);
-    findings(ui, "File checks", &report.findings, report.omitted_findings);
-    if *profile != Profile::General {
+    let (items, omitted) = report.findings();
+    findings(ui, "File checks", items, omitted);
+    if let ModelReport::Glb(report) = report
+        && *profile != Profile::General
+    {
         ui.add_space(12.0);
         findings(ui, "Workflow checks", &report.profile_findings(*profile), 0);
     }
 }
 
-fn model_metrics(report: &Report) -> [(&'static str, String); 12] {
+fn model_metrics(report: &ModelReport) -> Vec<(&'static str, String)> {
+    let report = match report {
+        ModelReport::Glb(report) => report,
+        ModelReport::Mesh(report) => {
+            let mut metrics = vec![
+                ("Encoding", report.encoding.into()),
+                ("Faces", report.faces.to_string()),
+                ("Triangles", report.triangles.to_string()),
+                ("Size", dimensions(report.dimensions, "file units")),
+            ];
+            if let Some(vertices) = report.vertices {
+                metrics.push(("Vertices", vertices.to_string()));
+            }
+            if let Some(uvs) = report.faces_with_uvs {
+                metrics.push(("UVs", format!("{uvs} / {} faces", report.faces)));
+            }
+            return metrics;
+        }
+    };
     let s = &report.summary;
-    [
+    vec![
         ("Meshes", s.meshes.to_string()),
         ("Triangles", s.triangles.to_string()),
         ("Primitives", s.primitives.to_string()),
@@ -539,14 +608,15 @@ fn model_metrics(report: &Report) -> [(&'static str, String); 12] {
         ("Skinned nodes", s.skinned_nodes.to_string()),
         ("Morph targets", s.morph_targets.to_string()),
         ("Animations", s.animations.to_string()),
-        (
-            "Scene size",
-            s.dimensions_m.map_or_else(
-                || "Unavailable".into(),
-                |[x, y, z]| format!("{x:.3} × {y:.3} × {z:.3} m"),
-            ),
-        ),
+        ("Scene size", dimensions(s.dimensions_m, "m")),
     ]
+}
+
+fn dimensions(size: Option<[f64; 3]>, units: &str) -> String {
+    size.map_or_else(
+        || "Unavailable".into(),
+        |[x, y, z]| format!("{x:.3} × {y:.3} × {z:.3} {units}"),
+    )
 }
 
 pub(super) fn findings(ui: &mut Ui, title: &str, items: &[Finding], omitted: usize) {
