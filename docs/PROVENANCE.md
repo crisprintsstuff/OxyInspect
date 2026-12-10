@@ -1,0 +1,7 @@
+# Compatibility and asset sources
+
+- GLB container, glTF mesh metadata, bounds and materials follow the public [glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html). Compression placeholders follow the [EXT_meshopt_compression specification](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Vendor/EXT_meshopt_compression/README.md) and its [KHR counterpart](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_meshopt_compression).
+- Sprite metadata compatibility was checked against the suite's [OxyPixel sheet export](https://github.com/crisprintsstuff/oxypixel/blob/main/crates/oxypixel-core/src/io/raster.rs) and [OxyPack atlas export](https://github.com/crisprintsstuff/oxypixel/blob/main/crates/oxypack/src/pack.rs). The reader and preview are original implementations.
+- `assets/triangle.glb` is an original synthetic triangle. `assets/hover-atlas.png` and `assets/hover-atlas.json` are original synthetic sprite art and metadata. The interface mark and screenshots are original to this repository. These assets use the repository's MIT or Apache-2.0 license.
+- `assets/Inter-Regular.ttf` is the OxyConvert copy of Inter by the Inter Project Authors. It is redistributed under the [SIL Open Font License](../assets/OFL-Inter.txt). [Source](https://github.com/crisprintsstuff/OxyConvert/tree/main/assets/fonts)
+- The optional development validator is Khronos glTF Validator, Apache-2.0. [Source](https://github.com/KhronosGroup/glTF-Validator)

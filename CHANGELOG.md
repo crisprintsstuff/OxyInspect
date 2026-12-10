@@ -1,0 +1,7 @@
+# Changelog
+
+## Unreleased
+
+- Add local GLB export checks with General, Rigged character, and Garment presets.
+- Add OxyPixel and OxyPack atlas preview, frame selection, and timed animation playback.
+- Add built-in samples and copyable inspection reports.
