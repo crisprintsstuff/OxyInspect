@@ -2,6 +2,7 @@
 
 pub mod atlas;
 pub mod glb;
+pub mod mesh;
 
 use std::fs::File;
 use std::io::{self, Read};
