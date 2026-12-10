@@ -1,0 +1,10 @@
+{
+  "name": "oxyinspect-gltf-checks",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}
