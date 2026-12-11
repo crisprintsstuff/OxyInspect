@@ -34,6 +34,7 @@ pub fn apply(ctx: &egui::Context) {
     ] {
         widget.corner_radius = egui::CornerRadius::same(6);
     }
+    visuals.widgets.active.bg_stroke = Stroke::new(2.0, ACCENT);
     ctx.set_visuals(visuals);
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = vec2(8.0, 7.0);
@@ -71,4 +72,15 @@ pub fn brand(ui: &mut Ui) {
         Stroke::new(1.0, ACCENT),
         StrokeKind::Inside,
     );
+}
+
+pub fn focus(ui: &Ui, response: &egui::Response) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            6,
+            Stroke::new(2.0, ACCENT),
+            StrokeKind::Inside,
+        );
+    }
 }

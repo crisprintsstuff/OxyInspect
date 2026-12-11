@@ -13,7 +13,6 @@ pub struct SheetView {
     texture: egui::TextureHandle,
     reduced: bool,
     selected: usize,
-    show_boxes: bool,
     tag: usize,
     playback: Option<Playback>,
 }
@@ -33,13 +32,12 @@ impl SheetView {
             texture,
             reduced,
             selected: 0,
-            show_boxes: true,
             tag: 0,
             playback: None,
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, frame_boxes: &mut bool) {
         ui.label(RichText::new(&self.name).size(25.0).strong());
         let [w, h] = self.atlas.size;
         let exporter = self.atlas.exporter.as_deref().unwrap_or("Sprite sheet");
@@ -62,46 +60,71 @@ impl SheetView {
             }
         }
         let gap = 12.0;
-        let sidebar = (ui.available_width() * 0.31).clamp(220.0, 330.0);
-        let left = ui.available_width() - sidebar - gap;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.vertical(|ui| {
-                ui.set_width(left);
-                style::well().show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.heading("Atlas");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.checkbox(&mut self.show_boxes, "Frame boxes");
-                        });
-                    });
-                    ui.add_space(6.0);
-                    self.draw_atlas(ui);
-                    if self.reduced {
-                        ui.label(RichText::new("Preview scaled to fit the graphics texture limit. Checks use the original dimensions.").color(style::MUTED));
-                    }
+        if ui.available_width() < 760.0 {
+            self.atlas_panel(ui, frame_boxes, 255.0);
+            ui.add_space(gap);
+            self.frame_panel(ui);
+            ui.add_space(gap);
+            self.checks(ui);
+        } else {
+            let sidebar = (ui.available_width() * 0.31).clamp(220.0, 330.0);
+            let left = ui.available_width() - sidebar - gap;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.vertical(|ui| {
+                    ui.set_width(left);
+                    self.atlas_panel(ui, frame_boxes, 338.0);
+                    ui.add_space(gap);
+                    self.checks(ui);
                 });
-                ui.add_space(gap);
-                super::findings(ui, "Sheet checks", &self.atlas.findings, self.atlas.omitted_findings);
-            });
-            ui.vertical(|ui| {
-                ui.set_width(sidebar);
-                style::well().show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.heading("Frame preview");
-                    self.draw_selected(ui);
-                    self.playback_controls(ui);
-                    ui.separator();
-                    self.frame_list(ui);
+                ui.vertical(|ui| {
+                    ui.set_width(sidebar);
+                    self.frame_panel(ui);
                 });
             });
+        }
+    }
+
+    fn atlas_panel(&mut self, ui: &mut Ui, frame_boxes: &mut bool, height: f32) {
+        style::well().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.heading("Atlas");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.checkbox(frame_boxes, "Frame boxes");
+                });
+            });
+            ui.add_space(6.0);
+            self.draw_atlas(ui, *frame_boxes, height);
+            if self.reduced {
+                ui.label(RichText::new("Preview scaled to fit the graphics texture limit. Checks use the original dimensions.").color(style::MUTED));
+            }
         });
     }
 
-    fn draw_atlas(&mut self, ui: &mut Ui) {
+    fn frame_panel(&mut self, ui: &mut Ui) {
+        style::well().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.heading("Frame preview");
+            self.draw_selected(ui);
+            self.playback_controls(ui);
+            ui.separator();
+            self.frame_list(ui);
+        });
+    }
+
+    fn checks(&self, ui: &mut Ui) {
+        super::findings(
+            ui,
+            "Sheet checks",
+            &self.atlas.findings,
+            self.atlas.omitted_findings,
+        );
+    }
+
+    fn draw_atlas(&mut self, ui: &mut Ui, frame_boxes: bool, height: f32) {
         let (area, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 338.0), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         ui.painter().rect_filled(area, 6, style::BG);
         let size = vec2(self.atlas.size[0] as f32, self.atlas.size[1] as f32);
         let drawn = fitted(area.shrink(12.0), size);
@@ -132,7 +155,7 @@ impl SheetView {
             self.selected = index;
             self.playback = None;
         }
-        if self.show_boxes {
+        if frame_boxes {
             let outlines = Stroke::new(1.0, Color32::from_rgba_unmultiplied(155, 210, 190, 150));
             for frame in self.atlas.frames.iter().filter(|frame| frame.previewable) {
                 painter.rect_stroke(frame_rect(frame), 0, outlines, StrokeKind::Inside);
@@ -223,7 +246,10 @@ impl SheetView {
                 });
         });
         if self.playback.is_some() {
-            if ui.button("Stop").clicked() {
+            if ui
+                .add(egui::Button::new("Stop").min_size(vec2(110.0, 30.0)))
+                .clicked()
+            {
                 self.playback = None;
             }
         } else if ui.add(style::primary("Play")).clicked()
@@ -251,7 +277,17 @@ impl SheetView {
                     } else {
                         format!("{} (invalid)", frame.name)
                     };
-                    if ui.selectable_label(self.selected == index, label).clicked() {
+                    let active = self.selected == index;
+                    let caption = if active {
+                        format!("✓ {label}")
+                    } else {
+                        label.clone()
+                    };
+                    let response = ui
+                        .add(egui::Button::selectable(active, caption).truncate())
+                        .on_hover_text(&label);
+                    style::focus(ui, &response);
+                    if response.clicked() {
                         self.selected = index;
                         self.playback = None;
                     }

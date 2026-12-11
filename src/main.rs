@@ -17,13 +17,13 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 760.0])
-            .with_min_inner_size([780.0, 560.0])
+            .with_min_inner_size([520.0, 520.0])
             .with_title("OxyInspect"),
         ..Default::default()
     };
     eframe::run_native(
         "OxyInspect",
         options,
-        Box::new(move |cc| Ok(Box::new(desktop::Inspector::new(&cc.egui_ctx, paths)))),
+        Box::new(move |cc| Ok(Box::new(desktop::Inspector::new(cc, paths)))),
     )
 }

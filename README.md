@@ -16,6 +16,10 @@ In OxyStudio, the Tools tab supports managed installation from the Windows setup
 - Drop a sprite atlas PNG and its JSON together. If both files sit next to each other with the same stem, you can open either one. For different names, select both or use **Choose matching file**. Frame boxes are selectable. Choose an animation tag and press **Play**, or select a frame from the list.
 - Use **Copy report** to share the summary and findings as text. The start screen includes both sample exports.
 
+## Workspace
+
+Open files from **File → Open files…**, with **Ctrl+O** on Windows and Linux or **⌘O** on macOS. In a narrow window the atlas stays full-width above the frame controls. Use **Tab** to move between controls and **Enter** to activate a focused control. The window size, frame-box setting, and GLB check preset are kept locally. **View → Reset layout** restores their defaults.
+
 ## Build
 
 Use the pinned Rust toolchain through rustup. On Linux the window uses a desktop session and OpenGL. The file picker uses the desktop portal. Drag-and-drop and startup paths are also available.

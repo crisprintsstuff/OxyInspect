@@ -7,3 +7,4 @@
 - The optional development validator is Khronos glTF Validator, Apache-2.0. [Source](https://github.com/KhronosGroup/glTF-Validator)
 - OBJ and STL inspection follow the public Library of Congress format descriptions for [Wavefront OBJ](https://www.loc.gov/preservation/digital/formats/fdd/fdd000507.shtml), [binary STL](https://www.loc.gov/preservation/digital/formats/fdd/fdd000505.shtml), and [ASCII STL](https://www.loc.gov/preservation/digital/formats/fdd/fdd000506.shtml). Parser fixtures are original synthetic geometry.
 - The OxyInspect package icon uses the original inspection mark. The packaging workflow and platform scripts were adapted from [OxyStudio](https://github.com/crisprintsstuff/OxyStudio) under its MIT or Apache-2.0 license.
+- The macOS system menu uses [muda](https://github.com/tauri-apps/muda), MIT or Apache-2.0.
