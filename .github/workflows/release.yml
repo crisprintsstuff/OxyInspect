@@ -1,0 +1,261 @@
+name: Release packages
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - 'packaging/**'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'docs/releases/**'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check version and release notes
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          test -s "docs/releases/v$version.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      INSPECT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --profile dist --target x86_64-pc-windows-msvc
+      - run: choco install innosetup --no-progress -y
+      - name: Build Windows packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:INSPECT_VERSION" packaging\windows\oxyinspect.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $name = "OxyInspect-$env:INSPECT_VERSION-windows-x86_64-portable"
+          $folder = New-Item -ItemType Directory "dist\$name"
+          Copy-Item target\x86_64-pc-windows-msvc\dist\oxyinspect.exe, README.md, LICENSE-MIT, LICENSE-APACHE, assets\OFL-Inter.txt $folder
+          Compress-Archive -Path $folder -DestinationPath "dist\$name.zip"
+      - name: Smoke test the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP "OxyInspect install"
+          $setup = Get-Item "dist\OxyInspect-$env:INSPECT_VERSION-windows-x86_64-setup.exe"
+          $proc = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dest`"" -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Installer exited with $($proc.ExitCode)" }
+          $out = Join-Path $env:RUNNER_TEMP "oxyinspect-version.txt"
+          $proc = Start-Process (Join-Path $dest 'oxyinspect.exe') -ArgumentList '--version' -RedirectStandardOutput $out -Wait -PassThru
+          if ($proc.ExitCode -ne 0 -or (Get-Content $out -Raw).Trim() -ne "OxyInspect $env:INSPECT_VERSION") {
+              throw "Installed executable failed its version check"
+          }
+          if (-not (Test-Path "$dest\unins*.exe")) { throw "The uninstaller is missing" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    env:
+      INSPECT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libwayland-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo build --locked --profile dist
+      - name: Build and check portable package
+        run: |
+          name="OxyInspect-$INSPECT_VERSION-linux-x86_64"
+          mkdir -p "dist/$name"
+          cp target/dist/oxyinspect README.md LICENSE-MIT LICENSE-APACHE assets/OFL-Inter.txt packaging/icons/oxyinspect.png "dist/$name/"
+          test "$("dist/$name/oxyinspect" --version)" = "OxyInspect $INSPECT_VERSION"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-binary
+          path: target/dist/oxyinspect
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      INSPECT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --profile dist --target aarch64-apple-darwin
+      - run: cargo build --locked --profile dist --target x86_64-apple-darwin
+      - run: packaging/macos/make_app.sh "$INSPECT_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  flatpak:
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    env:
+      INSPECT_VERSION: ${{ needs.version.outputs.version }}
+      INSPECT_ID: io.github.crisprintsstuff.OxyInspect
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-binary
+          path: packaging/flatpak
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils imagemagick
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build bundle
+        run: |
+          desktop-file-validate "packaging/flatpak/$INSPECT_ID.desktop"
+          appstreamcli validate --no-net "packaging/flatpak/$INSPECT_ID.metainfo.xml"
+          convert packaging/icons/oxyinspect.png -resize 512x512 packaging/flatpak/oxyinspect.png
+          chmod +x packaging/flatpak/oxyinspect
+          flatpak-builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
+            --repo=flatpak-repo flatpak-build "packaging/flatpak/$INSPECT_ID.yml"
+          mkdir -p dist
+          flatpak build-bundle flatpak-repo "dist/OxyInspect-$INSPECT_VERSION-linux-x86_64.flatpak" "$INSPECT_ID" \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Smoke test bundle
+        run: |
+          flatpak install --user -y --noninteractive dist/*.flatpak
+          dbus-run-session -- bash -eu -c '
+            test "$(flatpak run --user "$INSPECT_ID" --version)" = "OxyInspect $INSPECT_VERSION"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+  stage:
+    needs: [version, windows, linux, macos, flatpak]
+    runs-on: ubuntu-latest
+    env:
+      INSPECT_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Generate and check checksums
+        shell: bash
+        run: |
+          cd dist
+          stem="OxyInspect-$INSPECT_VERSION"
+          assets=(
+            "$stem-windows-x86_64-setup.exe"
+            "$stem-windows-x86_64-portable.zip"
+            "$stem-linux-x86_64.tar.gz"
+            "$stem-linux-x86_64.flatpak"
+            "$stem-macos-universal.dmg"
+          )
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error
+
+  attach:
+    if: github.event_name == 'release'
+    needs: stage
+    concurrency: oxyinspect-release-${{ github.event.release.tag_name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Attach verified packages to the published release
+        shell: bash
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          existing="$RUNNER_TEMP/oxyinspect-release-assets.tsv"
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
+            --jq 'select(.draft == false) | .assets[] | [.name, .digest] | @tsv' > "$existing"
+          missing=()
+          for asset in *; do
+            digest=$(sha256sum "$asset")
+            digest="${digest%% *}"
+            uploaded=$(awk -F '\t' -v file="$asset" '$1 == file {print $2}' "$existing")
+            if [[ -z "$uploaded" ]]; then
+              missing+=("$asset")
+            elif [[ "$uploaded" != "sha256:$digest" ]]; then
+              echo "::error::The release already contains a different $asset"
+              exit 1
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload "$RELEASE_TAG" "${missing[@]}"
+          fi
+      - name: Use the tagged release notes when the description is empty
+        shell: bash
+        run: |
+          body=$(gh release view "$RELEASE_TAG" --json body --jq .body)
+          if [[ -z "${body//[[:space:]]/}" ]]; then
+            gh release edit "$RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md"
+          fi

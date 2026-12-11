@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.crisprintsstuff.OxyInspect</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>OxyInspect</name>
+  <summary>Check exported models and sprite sheets</summary>
+  <developer id="io.github.crisprintsstuff">
+    <name>Oxytocin Labs</name>
+  </developer>
+  <description>
+    <p>Inspect GLB, OBJ, and STL models and preview OxyPixel and OxyPack sprite sheets before handing them off.</p>
+  </description>
+  <launchable type="desktop-id">io.github.crisprintsstuff.OxyInspect.desktop</launchable>
+  <url type="homepage">https://github.com/crisprintsstuff/OxyInspect</url>
+  <url type="bugtracker">https://github.com/crisprintsstuff/OxyInspect/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.0.1" date="2026-12-10"/>
+  </releases>
+</component>

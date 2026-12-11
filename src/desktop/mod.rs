@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod macos;
 mod sheet;
 mod style;
 
@@ -9,6 +11,7 @@ use eframe::egui::{self, Align, Button, Color32, Layout, RichText, Ui};
 use oxyinspect::atlas::Atlas;
 use oxyinspect::glb::{Profile, Report};
 use oxyinspect::{Finding, Severity, mesh};
+use serde::{Deserialize, Serialize};
 
 const DEMO_SHEET: &[u8] = include_bytes!("../../assets/hover-atlas.png");
 const DEMO_JSON: &[u8] = include_bytes!("../../assets/hover-atlas.json");
@@ -63,9 +66,26 @@ enum View {
     Model {
         name: String,
         report: Box<ModelReport>,
-        profile: Profile,
     },
     Sheet(Box<sheet::SheetView>),
+}
+
+const WORKSPACE_KEY: &str = "inspection-workspace";
+
+#[derive(Deserialize, Serialize)]
+#[serde(default)]
+struct Workspace {
+    frame_boxes: bool,
+    glb_preset: Profile,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            frame_boxes: true,
+            glb_preset: Profile::General,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -75,12 +95,25 @@ pub struct Inspector {
     job: Option<Receiver<Result<Loaded, String>>>,
     message: Option<String>,
     copied_at: Option<f64>,
+    workspace: Workspace,
+    #[cfg(target_os = "macos")]
+    system_menu: Option<macos::SystemMenu>,
 }
 
 impl Inspector {
-    pub fn new(ctx: &egui::Context, paths: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, paths: Vec<PathBuf>) -> Self {
+        let ctx = &cc.egui_ctx;
         style::apply(ctx);
-        let mut inspector = Self::default();
+        let mut inspector = Self {
+            #[cfg(target_os = "macos")]
+            system_menu: macos::SystemMenu::new(ctx).ok(),
+            workspace: cc
+                .storage
+                .and_then(|storage| storage.get_string(WORKSPACE_KEY))
+                .and_then(|saved| serde_json::from_str(&saved).ok())
+                .unwrap_or_default(),
+            ..Self::default()
+        };
         if !paths.is_empty() {
             inspector.open(ctx, paths);
         }
@@ -119,11 +152,7 @@ impl Inspector {
         self.job = None;
         match result {
             Ok(Loaded::Model { name, report }) => {
-                self.view = View::Model {
-                    name,
-                    report,
-                    profile: Profile::General,
-                };
+                self.view = View::Model { name, report };
             }
             Ok(Loaded::Sheet {
                 name,
@@ -241,11 +270,8 @@ impl Inspector {
         let mut text = String::from("OxyInspect report\n");
         match &self.view {
             View::Empty => return None,
-            View::Model {
-                name,
-                report,
-                profile,
-            } => {
+            View::Model { name, report } => {
+                let profile = self.workspace.glb_preset;
                 let _ = write!(text, "{name} · {}", report.label());
                 if matches!(report.as_ref(), ModelReport::Glb(_)) {
                     let _ = write!(text, " · {}", profile.label());
@@ -258,10 +284,10 @@ impl Inspector {
                 let (items, omitted) = report.findings();
                 write_findings(&mut text, items, omitted);
                 if let ModelReport::Glb(report) = report.as_ref()
-                    && *profile != Profile::General
+                    && profile != Profile::General
                 {
                     let _ = writeln!(text, "\nWorkflow checks");
-                    write_findings(&mut text, &report.profile_findings(*profile), 0);
+                    write_findings(&mut text, &report.profile_findings(profile), 0);
                 }
             }
             View::Sheet(sheet) => {
@@ -282,6 +308,50 @@ impl Inspector {
             }
         }
         Some(text)
+    }
+
+    fn reset_workspace(&mut self, ctx: &egui::Context) {
+        self.workspace = Workspace::default();
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1100.0, 760.0)));
+    }
+
+    fn has_system_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.system_menu.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    fn menus(&mut self, ui: &mut Ui) {
+        if self.has_system_menu() {
+            return;
+        }
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                let open_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
+                if ui
+                    .add_enabled(
+                        self.job.is_none(),
+                        Button::new("Open files…")
+                            .shortcut_text(ui.ctx().format_shortcut(&open_key)),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.choose_files(ui.ctx());
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if ui.button("Reset layout").clicked() {
+                    ui.close();
+                    self.reset_workspace(ui.ctx());
+                }
+            });
+        });
     }
 
     fn header(&mut self, ui: &mut Ui) {
@@ -312,11 +382,16 @@ impl Inspector {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(2));
                 }
-                if self
-                    .copied_at
-                    .is_some_and(|then| ui.input(|input| input.time) - then < 2.0)
-                {
-                    ui.label(RichText::new("Copied").color(style::GREEN));
+                if !matches!(self.view, View::Empty) {
+                    let copied = self
+                        .copied_at
+                        .is_some_and(|then| ui.input(|input| input.time) - then < 2.0);
+                    ui.add_sized(
+                        [52.0, 18.0],
+                        egui::Label::new(
+                            RichText::new(if copied { "Copied" } else { "" }).color(style::GREEN),
+                        ),
+                    );
                 }
             });
         });
@@ -384,12 +459,6 @@ impl Inspector {
                     .color(style::MUTED),
                 );
                 ui.add_space(18.0);
-                if ui
-                    .add_enabled(self.job.is_none(), style::primary("Browse files…"))
-                    .clicked()
-                {
-                    self.choose_files(ui.ctx());
-                }
                 ui.add_space(27.0);
             });
         });
@@ -426,6 +495,12 @@ impl Inspector {
 }
 
 impl eframe::App for Inspector {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if let Ok(saved) = serde_json::to_string(&self.workspace) {
+            storage.set_string(WORKSPACE_KEY, saved);
+        }
+    }
+
     fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
         self.finish_job(root.ctx());
         let dropped = root.input(|input| {
@@ -439,25 +514,36 @@ impl eframe::App for Inspector {
         if !dropped.is_empty() {
             self.open(root.ctx(), dropped);
         }
-        let open_shortcut =
-            root.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O));
+        #[cfg(target_os = "macos")]
+        if let Some(action) = self
+            .system_menu
+            .as_ref()
+            .and_then(|menu| menu.poll(self.job.is_none()))
+        {
+            match action {
+                macos::Action::Open if self.job.is_none() => self.choose_files(root.ctx()),
+                macos::Action::Open => {}
+                macos::Action::Reset => self.reset_workspace(root.ctx()),
+            }
+        }
+        let open_shortcut = !self.has_system_menu()
+            && root.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O));
         if open_shortcut && self.job.is_none() {
             self.choose_files(root.ctx());
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(style::BG).inner_margin(22))
             .show(root, |ui| {
+                self.menus(ui);
                 self.header(ui);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.notices(ui);
                     match &mut self.view {
                         View::Empty => self.welcome(ui),
-                        View::Model {
-                            name,
-                            report,
-                            profile,
-                        } => model_view(ui, name, report, profile),
-                        View::Sheet(sheet) => sheet.show(ui),
+                        View::Model { name, report } => {
+                            model_view(ui, name, report, &mut self.workspace.glb_preset);
+                        }
+                        View::Sheet(sheet) => sheet.show(ui, &mut self.workspace.frame_boxes),
                     }
                 });
             });
@@ -538,8 +624,15 @@ fn model_view(ui: &mut Ui, name: &str, report: &ModelReport, profile: &mut Profi
         });
         ui.add_space(6.0);
         let metrics = model_metrics(report);
-        let per_column = metrics.len().div_ceil(3);
-        ui.columns(3, |columns| {
+        let count = if ui.available_width() < 540.0 {
+            1
+        } else if ui.available_width() < 790.0 {
+            2
+        } else {
+            3
+        };
+        let per_column = metrics.len().div_ceil(count);
+        ui.columns(count, |columns| {
             for (column, chunk) in columns.iter_mut().zip(metrics.chunks(per_column)) {
                 egui::Grid::new(("metrics", chunk[0].0))
                     .spacing([14.0, 7.0])
@@ -660,5 +753,26 @@ fn severity(severity: Severity) -> (&'static str, Color32) {
     match severity {
         Severity::Error => ("Error", style::RED),
         Severity::Warning => ("Warning", style::AMBER),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_preferences_round_trip_and_missing_fields_use_defaults() {
+        let workspace = Workspace {
+            frame_boxes: false,
+            glb_preset: Profile::Garment,
+        };
+        let saved = serde_json::to_string(&workspace).unwrap();
+        let restored: Workspace = serde_json::from_str(&saved).unwrap();
+        assert!(!restored.frame_boxes);
+        assert_eq!(restored.glb_preset, Profile::Garment);
+
+        let previous: Workspace = serde_json::from_str(r#"{"frame_boxes":false}"#).unwrap();
+        assert_eq!(previous.glb_preset, Profile::General);
+        assert!(Workspace::default().frame_boxes);
     }
 }
